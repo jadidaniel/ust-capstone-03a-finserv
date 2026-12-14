@@ -32,6 +32,7 @@ OLLAMA_TIMEOUT_S       default 120
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import threading
@@ -271,9 +272,14 @@ class LLMRouter:
         kwargs: dict[str, Any] = {
             "model": self.config.claude_model,
             "max_tokens": max_tokens,
-            "temperature": temperature,
             "messages": messages,
         }
+        # Newer SDK versions no longer accept `temperature`; send it only when the installed SDK does.
+        try:
+            if "temperature" in inspect.signature(client.messages.create).parameters:
+                kwargs["temperature"] = temperature
+        except (TypeError, ValueError):
+            pass
         if system:
             kwargs["system"] = system
         resp = client.messages.create(**kwargs)
