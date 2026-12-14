@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ledger_db": {
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "C:/Users/Administrator/Desktop/FinServ/ust-capstone-03a-finserv/data/aml_ledger.db"]
+    },
+    "aml_policies": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Administrator/Desktop/FinServ/ust-capstone-03a-finserv/data/aml_rules"]
+    }
+  }
+}
