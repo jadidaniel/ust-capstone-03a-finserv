@@ -1,0 +1,10 @@
+# Dev only: use the Ollama already installed on your computer instead of the Ollama container.
+#   docker compose -f docker-compose.yml -f docker-compose.host-ollama.yml up --build app
+# host.docker.internal is a private host in guardrail C03, so no allowlist change is needed for it.
+
+services:
+  app:
+    environment:
+      OLLAMA_URL: http://host.docker.internal:11434/api/chat
+      ALLOWED_LLM_HOSTS: ${ALLOWED_LLM_HOSTS:-llmproxy.ustrnd.com}
+    depends_on: !reset []
