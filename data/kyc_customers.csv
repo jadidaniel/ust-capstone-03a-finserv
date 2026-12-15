@@ -1,0 +1,6 @@
+customer_id,account_id,full_name,dob,address_line,city,country,id_image,selfie_image
+CUST-9042,ACC-9042,Marcus Delaney,1984-06-12,PO Box 4417,Dover,US,cust9042_id.jpg,cust9042_selfie.jpg
+CUST-7731,ACC-7731,Priya Nair-Hollis,1991-02-03,14 Azadi Street Unit 6,Tehran,IR,cust7731_id.jpg,cust7731_selfie.jpg
+CUST-5520,ACC-5520,Daniel Okafor,1979-11-23,88 Maple Avenue Apt 3B,Columbus,US,cust5520_id.jpg,cust5520_selfie.jpg
+CUST-3108,ACC-3108,Elena Brightwater,1988-08-30,100 Registry Row Suite 1,Wilmington,US,cust3108_id.jpg,cust3108_selfie.jpg
+CUST-1204,ACC-1204,Tomasz Kowalczyk Aarden,1971-03-14,100 Registry Row Suite 1,Wilmington,US,cust1204_id.jpg,cust1204_selfie.jpg

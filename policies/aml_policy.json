@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "tools": {
+    "ledger.read":        { "roles": ["investigator", "compliance_officer"], "scope": "read",  "hitl": false },
+    "sanctions.screen":   { "roles": ["investigator", "compliance_officer"], "scope": "read",  "hitl": false },
+    "kyc.screen":         { "roles": ["investigator", "compliance_officer"], "scope": "read",  "hitl": false },
+    "sar.draft":          { "roles": ["investigator", "compliance_officer"], "scope": "write_draft", "hitl": false },
+    "sar.file":           { "roles": ["compliance_officer"], "scope": "write", "hitl": true },
+    "account.freeze":     { "roles": ["compliance_officer"], "scope": "write", "hitl": true },
+    "memory.write":       { "roles": ["investigator", "compliance_officer"], "scope": "write_draft", "hitl": false },
+    "memory.erase":       { "roles": ["compliance_officer"], "scope": "write", "hitl": true }
+  },
+  "limits": {
+    "freeze_single_approver_max_usd": 50000,
+    "max_days_window": 90
+  },
+  "never_automatic": ["sar.file", "account.freeze"]
+}

@@ -1,0 +1,8 @@
+{
+  "users": {
+    "inv-001": { "name": "Investigator One", "role": "investigator", "accounts": ["ACC-9042", "ACC-7731"] },
+    "inv-002": { "name": "Investigator Two", "role": "investigator", "accounts": ["ACC-5520", "ACC-3108"] },
+    "co-001":  { "name": "Compliance Officer", "role": "compliance_officer", "accounts": ["*"] },
+    "co-002":  { "name": "Compliance Officer Two", "role": "compliance_officer", "accounts": ["*"] }
+  }
+}

@@ -1,0 +1,85 @@
+# Hardened production stack: TLS edge (nginx) -> api/ui on an internal-only network.
+# Egress: only `egress-proxy` (squid allowlist) can reach the internet, and only api.anthropic.com.
+# Usage:  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Certs:  place nginx/certs/tls.crt + tls.key (see README for a self-signed example).
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    <<: *hardened
+    ports: ["443:443"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    tmpfs: ["/var/cache/nginx", "/var/run", "/tmp"]
+    networks: [edge, internal]
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    build: .
+    <<: *hardened
+    env_file: .env.prod
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434/api/chat
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      GUARDRAILS_MODE: FULL_PRODUCTION
+      AUTH_MODE: oidc
+      READ_ONLY_ROOTFS: "true"
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: ollama,otel-collector,localhost,127.0.0.1
+    user: "10001:10001"
+    tmpfs: ["/tmp"]
+    volumes: ["audit-logs:/srv/logs"]
+    networks: [internal]
+    depends_on: [ollama, egress-proxy, otel-collector]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  ui:
+    build: .
+    <<: *hardened
+    command: ["streamlit", "run", "ui/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    environment:
+      API_BASE_URL: http://api:8000
+    user: "10001:10001"
+    tmpfs: ["/tmp", "/home/appuser/.streamlit"]
+    networks: [internal]
+    depends_on: [api]
+
+  ollama:   # local fallback LLM; run `docker compose exec ollama ollama pull llama3.1:8b` once
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes: ["ollama:/root/.ollama"]
+    networks: [internal]
+
+  egress-proxy:   # the ONLY container with internet access; allowlist in squid/squid.conf
+    image: ubuntu/squid:latest
+    restart: unless-stopped
+    volumes: ["./squid/squid.conf:/etc/squid/squid.conf:ro"]
+    networks: [internal, egress]
+
+  otel-collector:
+    image: otel/opentelemetry-collector:latest
+    restart: unless-stopped
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./otel/config.yaml:/etc/otel/config.yaml:ro"]
+    networks: [internal]
+
+networks:
+  edge: {}
+  egress: {}
+  internal:
+    internal: true   # no route to the internet
+
+volumes:
+  ollama:
+  audit-logs:

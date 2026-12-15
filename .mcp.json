@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ledger_db": {
+      "command": "uvx",
+      "args": ["mcp-server-sqlite==2025.4.25", "--db-path", "./data/aml_ledger.db"]
+    },
+    "aml_policies": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.3", "./data/aml_rules"]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+!.env.example
+logs/*
+!logs/.gitkeep
+nginx/certs/
+data/aml_ledger.db
+*.log

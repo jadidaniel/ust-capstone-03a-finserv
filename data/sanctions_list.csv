@@ -1,0 +1,11 @@
+entity_id,name,list_type,country,note,dob,aliases
+SAN-001,North Star Trading LLC,SANCTION,AE,mock OFAC SDN-style entry,,
+SAN-002,Crimson Delta Shipping Co,SANCTION,SY,mock OFAC SDN-style entry,,
+SAN-003,Volkov Industrial Group,SANCTION,RU,mock sectoral sanctions entry,,
+SAN-004,Al-Rashid Exchange House,SANCTION,IR,mock OFAC SDN-style entry,,
+SAN-005,Baltic Meridian Finance,SANCTION,BY,mock sectoral sanctions entry,,
+PEP-001,Viktor Orlov-Petrenko,PEP,UA,mock PEP: former deputy minister,1962-04-09,V. Orlov
+PEP-002,Amara Okonkwo-Lindqvist,PEP,NG,mock PEP: state-owned bank director,1970-09-21,Amara Okonkwo
+PEP-003,Rajendra Veer Malhotra,PEP,IN,mock PEP: senior public official,1965-01-30,R. V. Malhotra
+PEP-004,Isabella Montenegro-Reyes,PEP,MX,mock PEP: legislator,1975-12-05,
+PEP-005,Tomasz Kowalczyk-Aarden,PEP,PL,mock PEP: ministry official,1971-03-14,Tomasz Kowalczyk

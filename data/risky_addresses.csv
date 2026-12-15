@@ -1,0 +1,3 @@
+type,address_line,city,country,note
+REGISTERED_AGENT,100 Registry Row Suite 1,Wilmington,US,mock registered-agent / mail-drop hub
+SANCTIONED_ADDRESS,9 Dockside Quay,Latakia,SY,mock address linked to SAN-002
