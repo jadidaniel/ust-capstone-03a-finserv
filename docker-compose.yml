@@ -5,7 +5,10 @@
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_CNN: ${INSTALL_CNN:-0}
     image: finserv-aml:dev
     env_file: .env
     environment:

@@ -15,8 +15,11 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app 
 
 WORKDIR /app
 
-COPY requirements.txt .
+COPY requirements.txt requirements-cnn.txt ./
 RUN pip install -r requirements.txt
+# Optional face-embedding CNN (large). Build with: docker compose build --build-arg INSTALL_CNN=1
+ARG INSTALL_CNN=0
+RUN if [ "$INSTALL_CNN" = "1" ]; then pip install -r requirements-cnn.txt; fi
 
 COPY --chown=app:app app ./app
 COPY --chown=app:app ui ./ui

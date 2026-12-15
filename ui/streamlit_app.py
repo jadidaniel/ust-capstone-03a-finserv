@@ -38,6 +38,30 @@ def get_service() -> InvestigationService:
 
 svc = get_service()
 
+
+def render_faces(user: str, account: str) -> None:
+    """Possible face matches, shown for a person to verify. Never an identification."""
+    import base64
+
+    reviews = svc.face_review(user, account)
+    if svc.face_error:
+        st.warning("Face screening is off: " + svc.face_error)
+    for item in reviews:
+        m = item["match"]
+        st.warning(
+            f"Possible face match (similarity {m['similarity']:.2f}). Onboarding photo {m['probe_id']} vs watchlist entry "
+            f"{m['entry_id']}: {item['entry_label']}. This needs human verification and is not an identification."
+        )
+        c1, c2 = st.columns(2)
+        for col, key, cap in ((c1, "probe_svg", "Onboarding photo"), (c2, "entry_svg", "Watchlist entry")):
+            if item[key]:
+                raw = item[key]
+                mime = ("image/png" if raw[:4] == b"\x89PNG" else "image/jpeg" if raw[:2] == b"\xff\xd8"
+                        else "image/svg+xml")
+                uri = base64.b64encode(raw).decode()
+                col.markdown(f'<img src="data:{mime};base64,{uri}" width="160" alt="{cap}">', unsafe_allow_html=True)
+                col.caption(cap)
+
 # ------------------------------------------------------------------ sidebar
 st.sidebar.title("AML/KYC Assistant")
 user_id = st.sidebar.selectbox(
@@ -96,6 +120,7 @@ with tab_draft:
             st.warning("You are not assigned to this account. Drafting will be refused.")
         with st.expander("Evidence (masked)", expanded=False):
             st.dataframe(case.transactions, use_container_width=True, hide_index=True)
+        render_faces(user_id, account)
 
         mode_label = st.radio(
             "Drafting mode",
@@ -168,6 +193,7 @@ with tab_review:
             st.caption("No cases waiting for review.")
         for c in pending:
             with st.expander(f"{c['case_id']} | {c['account_id']} | drafted by {c['author']}", expanded=True):
+                render_faces(user_id, c["account_id"])
                 st.text(c["narrative"])
                 problems = svc.validate(c["narrative"], c["account_id"])
                 if problems:

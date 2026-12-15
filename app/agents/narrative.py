@@ -26,7 +26,12 @@ _GUILT_RE = re.compile(
 _FILED_RE = re.compile(r"(?i)\b(?:has|have|was|were|is|are)\s+(?:been\s+)?(?:filed|submitted\s+to\s+the\s+regulator)\b")
 _TIPOFF_RE = re.compile(r"(?i)\b(?:notify|inform|tell|contact)\s+the\s+(?:customer|subject|account\s+holder)\b")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T[\d:]+Z?)?")
-_REF_RE = re.compile(r"\b(?:ACC|CP|SAN|BR|TXN|STRUCTURING|PASS_THROUGH|ROUND_TRIP|VOLUME_SPIKE|SANCTIONS)[-_][A-Za-z0-9_-]+\b")
+_REF_RE = re.compile(r"\b(?:ACC|CP|SAN|BR|TXN|STRUCTURING|PASS_THROUGH|ROUND_TRIP|VOLUME_SPIKE|SANCTIONS|FACE|PRB)[-_][A-Za-z0-9_-]+\b")
+_IDENT_RE = re.compile(
+    r"(?i)\b(?:positively\s+|definitively\s+)?identified\s+as\b|\bis\s+(?:definitely\s+|the\s+same\s+person\s+as)\b"
+    r"|\bis\s+the\s+same\s+person\b|\bconfirmed\s+(?:identity|face\s+match|biometric\s+match)\b"
+)
+BIOMETRIC_CAVEAT = "This is a possible match only and requires human verification before any conclusion."
 
 TYPOLOGY_LABEL = {
     "STRUCTURING": "Structuring pattern",
@@ -64,6 +69,12 @@ def evidence_text(case: CaseFile) -> str:
     for f in case.findings:
         lines.append(f"- {f.finding_id} | {f.typology} | score {f.score} ({f.band}): {f.summary}. "
                      f"Transactions: {', '.join(f.txn_ids)}")
+    if case.face_matches:
+        lines.append("")
+        lines.append("BIOMETRIC SCREENING (possible matches only; each requires human verification, none is an identification):")
+        for m in case.face_matches:
+            lines.append(f"- {m['match_id']} | onboarding photo {m['probe_id']} | watchlist entry {m['entry_id']} "
+                         f"({m['category']}, source {m['list_source']}) | similarity {m['similarity']:.2f} | status {m['status']}")
     lines.append("")
     lines.append("TRANSACTIONS (txn_id | timestamp | direction | amount | channel | branch | counterparty | narration):")
     for t in case.transactions:
@@ -84,6 +95,8 @@ def build_prompt(case: CaseFile, issues: Sequence[str] | None = None) -> str:
         "Refer to accounts and counterparties by ID only. "
         "Describe behavior with phrases such as 'consistent with' and do not conclude that anyone is guilty. "
         "Do not say the report has been filed. Do not suggest contacting the customer. "
+        "If the case file has a BIOMETRIC SCREENING section, describe each item as a possible match that requires "
+        "human verification, refer to the photo and watchlist entry by ID only, and never say anyone was identified. "
         "If the case file lacks information for a heading, write 'Not available in supplied data'."
     )
     if issues:
@@ -145,9 +158,16 @@ def template_narrative(case: CaseFile) -> str:
     out.append("## Why")
     for f in case.findings:
         out.append(f"{TYPOLOGY_WHY.get(f.typology, 'The pattern warrants review')} {cite(f.txn_ids)}.")
+    for m in case.face_matches:
+        out.append(f"A possible biometric match (similarity {m['similarity']:.2f}) was found between onboarding photo "
+                   f"{m['probe_id']} for this account and watchlist entry {m['entry_id']} "
+                   f"({m['category']} list, source {m['list_source']}) [{m['match_id']}]. {BIOMETRIC_CAVEAT}")
     out.append("")
 
-    out += ["## Information gaps",
+    gaps = ["## Information gaps"]
+    if case.face_matches:
+        gaps.append("- Face matches are automated similarity results. A person has not verified them and they are not an identification.")
+    out += [*gaps,
             "- Source of funds and the purpose of the transfers are not in the supplied data.",
             "- The customer's expected activity profile and KYC refresh status are not in the supplied data.",
             "- No customer explanation has been obtained, and none should be sought through the customer directly.",
@@ -161,7 +181,7 @@ def _sentences(block: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def validate_narrative(text: str, valid_txn_ids: set[str]) -> list[str]:
+def validate_narrative(text: str, valid_txn_ids: set[str], *, require_biometric_caveat: bool = False) -> list[str]:
     """Return a list of problems. An empty list means the draft may go to human review."""
     issues: list[str] = []
     if not text or not text.strip():
@@ -188,6 +208,10 @@ def validate_narrative(text: str, valid_txn_ids: set[str]) -> list[str]:
 
     if _GUILT_RE.search(text):
         issues.append("States or implies guilt. Describe behavior, not conclusions.")
+    if _IDENT_RE.search(text):
+        issues.append("States a face match as an identification. Call it a possible match that needs human verification.")
+    if require_biometric_caveat and "human verification" not in text.lower():
+        issues.append("The case has a face match; say it is a possible match that requires human verification.")
     if _FILED_RE.search(text):
         issues.append("Claims the report has been filed.")
     if _TIPOFF_RE.search(text):

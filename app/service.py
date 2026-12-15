@@ -18,6 +18,7 @@ from app.agents.narrative import (
     build_prompt, evidence_text, template_narrative, validate_narrative,
 )
 from app.analytics import AMLAnalyzer
+from app.biometrics import BiometricError, FaceScreener
 from app.guardrails.middleware import (
     AuditLog, ControlResult, OIDCVerifier, Document, GuardrailConfig, GuardrailMiddleware,
     GuardrailRequest, RelationshipStore, UserContext, issue_obo_token, verify_audit_chain,
@@ -59,9 +60,20 @@ class InvestigationService:
         llm_call: Callable[..., Any] | None = None,
         obo_secret: str | None = None,
     ) -> None:
+        self.face_screener = None
+        self.face_error: str | None = None
+        face_root = Path(os.environ.get("FACE_ROOT") or ROOT / "data" / "faces")
+        face_inv = Path(os.environ.get("FACE_INVENTORY_CSV") or ROOT / "data" / "face_inventory.csv")
+        face_probes = Path(os.environ.get("FACE_PROBES_CSV") or face_root / "probes.csv")
+        if os.environ.get("FACE_SCREENING", "on").lower() != "off" and face_inv.exists() and face_probes.exists():
+            try:
+                self.face_screener = FaceScreener(face_inv, face_probes, face_root)
+            except BiometricError as exc:  # misconfigured inventory: run without face screening, say why
+                self.face_error = str(exc)
         self.analyzer = AMLAnalyzer(
             transactions_csv or ROOT / "data" / "aml_transactions.csv",
             sanctions_csv or ROOT / "data" / "sanctions_list.csv",
+            face_screener=self.face_screener,
         )
         env_secret = os.environ.get("OBO_SIGNING_SECRET", "")
         self.ephemeral_secret = not (obo_secret or env_secret)
@@ -112,9 +124,24 @@ class InvestigationService:
     def case_file(self, account_id: str):
         return self.analyzer.build_case(account_id)
 
+    def face_review(self, user_id: str, account_id: str) -> list[dict[str, Any]]:
+        """Possible face matches with both images, for the reviewing person. Needs access to the account."""
+        if not self.can_view(user_id, account_id) or not self.face_screener:
+            return []
+        out = []
+        for m in self.case_file(account_id).face_matches:
+            out.append({
+                "match": m,
+                "entry_label": self.face_screener.entry_label(m["entry_id"]),
+                "probe_svg": self.face_screener.image_for_review("probe", m["probe_id"]),
+                "entry_svg": self.face_screener.image_for_review("entry", m["entry_id"]),
+            })
+        return out
+
     # ------------------------------------------------------------------ drafting
     def validate(self, narrative: str, account_id: str) -> list[str]:
-        return validate_narrative(narrative, self.case_file(account_id).txn_ids)
+        case = self.case_file(account_id)
+        return validate_narrative(narrative, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
 
     def draft(self, user_id: str, account_id: str, mode: str = "template") -> DraftOutcome:
         """mode: 'template' (no LLM) or 'llm' (through the guardrail middleware and LLM router)."""
@@ -146,11 +173,11 @@ class InvestigationService:
                     }.get(resp.status, f"Request not completed ({resp.status}).")
                     return DraftOutcome(False, msg, blocked_by=resp.blocked_by, guard_results=guard_results)
                 text, provider = resp.text, resp.provider
-                issues = validate_narrative(text, case.txn_ids)
+                issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
                 if not issues:
                     break
 
-        issues = validate_narrative(text, case.txn_ids)
+        issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
         case_id = self.cases.create_draft(
             account_id, text, actor, source=mode, provider=provider,
             finding_ids=[f.finding_id for f in case.findings],

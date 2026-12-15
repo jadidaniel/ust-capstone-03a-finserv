@@ -67,6 +67,7 @@ class AMLAnalyzer:
         round_trip_days: int = 30,
         spike_z: float = 2.0,
         sanctions_cutoff: float = 0.88,
+        face_screener: Any = None,
     ) -> None:
         self.thresholds = dict(thresholds or DEFAULT_THRESHOLDS)
         self.window_days = int(window_days)
@@ -74,6 +75,7 @@ class AMLAnalyzer:
         self.round_trip_days = int(round_trip_days)
         self.spike_z = float(spike_z)
         self.sanctions_cutoff = float(sanctions_cutoff)
+        self.face_screener = face_screener  # optional app.biometrics.FaceScreener
         self.con = duckdb.connect(":memory:")
         self.load_report: dict[str, int] = {"rows": 0, "skipped": 0, "masked_values": 0}
         self._load_transactions(Path(transactions_csv))
@@ -396,4 +398,5 @@ class AMLAnalyzer:
             "credits": float(prof["credits"] or 0),
             "debits": float(prof["debits"] or 0),
         }
-        return CaseFile(account_id, findings, self.transactions(ids), profile)
+        faces = self.face_screener.screen_account(account_id) if self.face_screener else []
+        return CaseFile(account_id, findings, self.transactions(ids), profile, faces)

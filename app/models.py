@@ -35,6 +35,8 @@ class CaseFile:
     findings: list[Finding]
     transactions: list[dict[str, Any]]  # narration already masked
     profile: dict[str, Any] = field(default_factory=dict)
+    # Possible face matches (IDs and similarity only). Never raises the risk score; always needs a human.
+    face_matches: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def txn_ids(self) -> set[str]:
