@@ -92,14 +92,19 @@ def test_case_file_cites_only_existing_transactions(az):
 
 @pytest.fixture()
 def svc(tmp_path):
+    holder = {}
+
     def grounded_llm(messages, *, system=None, max_tokens=1024):
-        case = AMLAnalyzer(TX, SAN).build_case("ACC-9042")
+        # Build the draft from the service's own analyzer so it sees the same screening results
+        # (face and watchlist matches) as the validator does.
+        case = holder["svc"].analyzer.build_case("ACC-9042")
         return SimpleNamespace(text=template_narrative(case), provider="claude")
 
-    return InvestigationService(
+    holder["svc"] = InvestigationService(
         audit_path=tmp_path / "audit.jsonl", db_path=tmp_path / "app.db",
         llm_call=grounded_llm, obo_secret="unit-test-secret",
     )
+    return holder["svc"]
 
 
 def test_llm_draft_goes_through_guardrails_and_hitl(svc):

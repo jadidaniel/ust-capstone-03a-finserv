@@ -19,6 +19,7 @@ from app.agents.narrative import (
 )
 from app.analytics import AMLAnalyzer
 from app.biometrics import BiometricError, FaceScreener
+from app.watchlist_search import WatchlistError, WatchlistScreener
 from app.guardrails.middleware import (
     AuditLog, ControlResult, OIDCVerifier, Document, GuardrailConfig, GuardrailMiddleware,
     GuardrailRequest, RelationshipStore, UserContext, issue_obo_token, verify_audit_chain,
@@ -70,10 +71,20 @@ class InvestigationService:
                 self.face_screener = FaceScreener(face_inv, face_probes, face_root)
             except BiometricError as exc:  # misconfigured inventory: run without face screening, say why
                 self.face_error = str(exc)
+        self.watchlist = None
+        self.watchlist_error: str | None = None
+        wl_csv = Path(os.environ.get("WATCHLIST_CSV") or ROOT / "data" / "regulatory_watchlist.csv")
+        kyc_csv = Path(os.environ.get("KYC_CSV") or ROOT / "data" / "customer_kyc.csv")
+        if os.environ.get("WATCHLIST_SCREENING", "on").lower() != "off" and wl_csv.exists() and kyc_csv.exists():
+            try:
+                self.watchlist = WatchlistScreener(wl_csv, kyc_csv)
+            except WatchlistError as exc:  # misconfigured data: run without watchlist screening, say why
+                self.watchlist_error = str(exc)
         self.analyzer = AMLAnalyzer(
             transactions_csv or ROOT / "data" / "aml_transactions.csv",
             sanctions_csv or ROOT / "data" / "sanctions_list.csv",
             face_screener=self.face_screener,
+            watchlist_screener=self.watchlist,
         )
         env_secret = os.environ.get("OBO_SIGNING_SECRET", "")
         self.ephemeral_secret = not (obo_secret or env_secret)
@@ -124,6 +135,13 @@ class InvestigationService:
     def case_file(self, account_id: str):
         return self.analyzer.build_case(account_id)
 
+    def watchlist_review(self, user_id: str, account_id: str) -> list[dict[str, Any]]:
+        """Possible watchlist matches for the reviewing person. Needs access to the account."""
+        if not self.can_view(user_id, account_id) or not self.watchlist:
+            return []
+        return [{"hit": h, "entry_label": self.watchlist.entry_label(h["entry_id"])}
+                for h in self.case_file(account_id).watchlist_hits]
+
     def face_review(self, user_id: str, account_id: str) -> list[dict[str, Any]]:
         """Possible face matches with both images, for the reviewing person. Needs access to the account."""
         if not self.can_view(user_id, account_id) or not self.face_screener:
@@ -141,7 +159,7 @@ class InvestigationService:
     # ------------------------------------------------------------------ drafting
     def validate(self, narrative: str, account_id: str) -> list[str]:
         case = self.case_file(account_id)
-        return validate_narrative(narrative, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
+        return validate_narrative(narrative, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
 
     def draft(self, user_id: str, account_id: str, mode: str = "template") -> DraftOutcome:
         """mode: 'template' (no LLM) or 'llm' (through the guardrail middleware and LLM router)."""
@@ -173,11 +191,11 @@ class InvestigationService:
                     }.get(resp.status, f"Request not completed ({resp.status}).")
                     return DraftOutcome(False, msg, blocked_by=resp.blocked_by, guard_results=guard_results)
                 text, provider = resp.text, resp.provider
-                issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
+                issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
                 if not issues:
                     break
 
-        issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches))
+        issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
         case_id = self.cases.create_draft(
             account_id, text, actor, source=mode, provider=provider,
             finding_ids=[f.finding_id for f in case.findings],

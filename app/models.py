@@ -37,6 +37,8 @@ class CaseFile:
     profile: dict[str, Any] = field(default_factory=dict)
     # Possible face matches (IDs and similarity only). Never raises the risk score; always needs a human.
     face_matches: list[dict[str, Any]] = field(default_factory=list)
+    # Possible watchlist matches on name, address or ID token (IDs and scores only). Never raises the risk score.
+    watchlist_hits: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def txn_ids(self) -> set[str]:

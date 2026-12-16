@@ -62,6 +62,19 @@ def render_faces(user: str, account: str) -> None:
                 col.markdown(f'<img src="data:{mime};base64,{uri}" width="160" alt="{cap}">', unsafe_allow_html=True)
                 col.caption(cap)
 
+def render_watchlist(user: str, account: str) -> None:
+    """Possible watchlist matches, shown for a person to verify. Never an identification."""
+    if svc.watchlist_error:
+        st.warning("Watchlist screening is off: " + svc.watchlist_error)
+    for item in svc.watchlist_review(user, account):
+        h = item["hit"]
+        st.error(
+            f"Possible watchlist match ({h['confidence']} confidence) on {', '.join(h['matched_on'])}. "
+            f"Entry {item['entry_label']}. Name score {h['name_score']:.2f}, address score {h['address_score']:.2f}. "
+            "This needs human verification and is not an identification."
+        )
+
+
 # ------------------------------------------------------------------ sidebar
 st.sidebar.title("AML/KYC Assistant")
 user_id = st.sidebar.selectbox(
@@ -121,6 +134,7 @@ with tab_draft:
         with st.expander("Evidence (masked)", expanded=False):
             st.dataframe(case.transactions, use_container_width=True, hide_index=True)
         render_faces(user_id, account)
+        render_watchlist(user_id, account)
 
         mode_label = st.radio(
             "Drafting mode",
@@ -194,6 +208,7 @@ with tab_review:
         for c in pending:
             with st.expander(f"{c['case_id']} | {c['account_id']} | drafted by {c['author']}", expanded=True):
                 render_faces(user_id, c["account_id"])
+                render_watchlist(user_id, c["account_id"])
                 st.text(c["narrative"])
                 problems = svc.validate(c["narrative"], c["account_id"])
                 if problems:

@@ -5,3 +5,18 @@ __pycache__/
 .pytest_cache/
 logs/
 *.duckdb
+
+# real biometric data must never be committed
+data/faces/real/
+
+# env backups hold secrets
+.env.bak*
+.env.*
+!.env.example
+
+# downloaded photos of real people must never be committed
+data/faces/*.jfif
+data/faces/*.jpg
+data/faces/*.jpeg
+data/faces/*.png
+data/faces/*.webp
