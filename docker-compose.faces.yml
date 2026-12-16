@@ -1,0 +1,4 @@
+services:
+  app:
+    volumes:
+      - ./data/faces/real:/app/data/faces/real:ro

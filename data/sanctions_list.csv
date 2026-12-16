@@ -1,0 +1,11 @@
+entity_id,name,entity_type,country,list_source,reason
+SAN-0001,Halcyon Reach Exports,ENTITY,Freedonia,SYNTHETIC-TEST,Fictional trade-based laundering front
+SAN-0002,Zorvan Maritime Holdings,ENTITY,Atlantia,SYNTHETIC-TEST,Fictional shipping sanctions evasion
+SAN-0003,Kestrel Bridge Trading LLC,ENTITY,Ruritania,SYNTHETIC-TEST,Fictional shell company
+SAN-0004,Nordavia Freight Syndicate,ENTITY,Nordavia,SYNTHETIC-TEST,Fictional smuggling network
+SAN-0005,Tarkwin Capital Partners,ENTITY,Elbonia,SYNTHETIC-TEST,Fictional proliferation financing
+SAN-0006,Blue Harbor Metals FZE,ENTITY,Zubrowka,SYNTHETIC-TEST,Fictional precious metals diversion
+SAN-0007,Ignatius Prell,PEP,Freedonia,SYNTHETIC-TEST,Fictional former minister (politically exposed)
+SAN-0008,Marisol Quenby-Ardent,PEP,Atlantia,SYNTHETIC-TEST,Fictional senior official (politically exposed)
+SAN-0009,Osric Vantelle,PEP,Ruritania,SYNTHETIC-TEST,Fictional state enterprise director (politically exposed)
+SAN-0010,Ostrava Delta Imports,ENTITY,Elbonia,SYNTHETIC-TEST,Fictional import-export front

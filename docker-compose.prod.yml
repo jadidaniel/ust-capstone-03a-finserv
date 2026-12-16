@@ -1,0 +1,62 @@
+# Production stack. Same image, hardened runtime.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Required before starting (in .env or the environment): ANTHROPIC_API_KEY, OBO_SIGNING_SECRET (long random string).
+# The app is published on localhost only. Put a TLS reverse proxy and your identity provider in front of it.
+
+services:
+  app:
+    build: .
+    image: finserv-aml:prod
+    env_file: .env
+    environment:
+      OLLAMA_URL: http://ollama:11434/api/chat
+      ALLOWED_LLM_HOSTS: ${ALLOWED_LLM_HOSTS:-llmproxy.ustrnd.com,ollama}
+      # Fail to start if the signing secret is missing (see "?" below).
+      OBO_SIGNING_SECRET: ${OBO_SIGNING_SECRET:?set OBO_SIGNING_SECRET to a long random string}
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - app_data:/app/data
+      - app_logs:/app/logs
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama:latest   # pin an exact version or digest for production
+    # No published port: only the app can reach it, over the internal network.
+    volumes:
+      - ollama_models:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${OLLAMA_MODEL:-llama3.1:8b}"]
+    restart: "no"
+
+volumes:
+  app_data:
+  app_logs:
+  ollama_models:

@@ -1,0 +1,24 @@
+{
+  "action_scopes": {
+    "query": "read",
+    "summarize": "read",
+    "analyze": "read",
+    "draft_sar": "write",
+    "file_sar": "write",
+    "freeze_account": "write",
+    "export_data": "read",
+    "search_transactions": "read",
+    "score_alerts": "read",
+    "python_exec": "exec"
+  },
+  "rules": [
+    {"id": "P1", "effect": "permit", "actions": ["query", "summarize", "analyze"], "roles": ["analyst", "compliance_officer", "admin"], "scope": "read"},
+    {"id": "P2", "effect": "permit", "actions": ["draft_sar"], "roles": ["analyst", "compliance_officer"], "scope": "write"},
+    {"id": "P3", "effect": "permit", "actions": ["file_sar"], "roles": ["compliance_officer"], "scope": "write"},
+    {"id": "P4", "effect": "permit", "actions": ["freeze_account"], "roles": ["compliance_officer"], "scope": "write", "max_amount": 1000000},
+    {"id": "P5", "effect": "permit", "actions": ["export_data"], "roles": ["compliance_officer", "admin"], "scope": "read"},
+    {"id": "P6", "effect": "permit", "actions": ["search_transactions", "score_alerts"], "roles": ["analyst", "compliance_officer"], "scope": "read"},
+    {"id": "P7", "effect": "permit", "actions": ["python_exec"], "roles": ["analyst", "compliance_officer"], "scope": "exec"},
+    {"id": "F1", "effect": "forbid", "actions": ["delete_*", "drop_*", "truncate_*"], "roles": [], "scope": "*"}
+  ]
+}

@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+anthropic==2.20.0
+httpx
+streamlit
+duckdb
+pytest
+python-dotenv
