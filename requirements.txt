@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+anthropic
+httpx
+streamlit
+duckdb
+pytest
+python-dotenv
+pillow
+scikit-learn
+numpy
+torch

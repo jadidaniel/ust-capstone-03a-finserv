@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "ledger_db": {
+      "command": "D:/UST-Capstone/ust-capstone-03a-finserv/.venv/Scripts/mcp-server-duckdb.exe",
+      "args": ["--db-path", "D:/UST-Capstone/ust-capstone-03a-finserv/data/app.duckdb", "--readonly"],
+      "_pin": {"package": "mcp-server-duckdb", "version": "1.1.0", "mcp_sdk": "1.30.0"}
+    },
+    "aml_policies": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.3", "D:/UST-Capstone/ust-capstone-03a-finserv/data/aml_rules"],
+      "_pin": {"package": "@modelcontextprotocol/server-filesystem", "version": "2.4.3"}
+    }
+  }
+}
