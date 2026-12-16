@@ -1,0 +1,5 @@
+entry_id,name,aliases,address,id_token,category,list_source,reason
+WL-0001,Arvind Kessarwani,A K Kesarwani|Arvind Kesarvani,"14 Lotus Court, Marine Drive Road, Mumbai 400020",TOK-ID-9001,REGULATOR-FLAGGED,SYNTHETIC-TEST,Fictional layering through shell firms
+WL-0002,Sunaina Bhaduri,Suni Bhaduri,"27 Palm Grove Lane, Indiranagar, Bengaluru 560038",TOK-ID-9002,REGULATOR-FLAGGED,SYNTHETIC-TEST,Fictional investment-fraud promoter
+WL-0003,Tarkeshwar Dastoor,T I Dastoor,"Plot 9, Sector 21, Gurugram 122015",TOK-ID-9003,REGULATOR-FLAGGED,SYNTHETIC-TEST,Fictional hawala facilitator
+WL-0004,Meenakshi Rajvanshi,Meena Rajvansi,"3 Orchid Heights, Salt Lake, Kolkata 700091",TOK-ID-9004,REGULATOR-FLAGGED,SYNTHETIC-TEST,Fictional invoice-fraud case

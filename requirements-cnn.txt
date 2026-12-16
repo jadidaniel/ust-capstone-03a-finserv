@@ -1,0 +1,6 @@
+# Optional: real face-embedding CNN (FaceNet). Install only if you use FACE_EMBEDDER=cnn.
+# Large download (PyTorch). Weights are fetched on first use.
+torch
+torchvision
+pillow
+facenet-pytorch

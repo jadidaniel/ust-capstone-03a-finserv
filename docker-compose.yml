@@ -1,0 +1,55 @@
+# Development stack: app + local Ollama fallback.
+#   docker compose up --build          start
+#   docker compose down                stop (volumes are kept)
+# Secrets come from your local .env file (git-ignored). Never put keys in this file.
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        INSTALL_CNN: ${INSTALL_CNN:-0}
+    image: finserv-aml:dev
+    env_file: .env
+    environment:
+      # Inside Compose, Ollama is reachable by service name, not localhost.
+      OLLAMA_URL: http://ollama:11434/api/chat
+      # Guardrail C03 only accepts model hosts that are private or listed here.
+      ALLOWED_LLM_HOSTS: ${ALLOWED_LLM_HOSTS:-llmproxy.ustrnd.com,ollama}
+    ports:
+      - "8501:8501"
+    volumes:
+      - app_data:/app/data
+      - app_logs:/app/logs
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama:latest   # pin to a specific version before production
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # One-shot job: downloads the fallback model into the volume, then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${OLLAMA_MODEL:-llama3.1:8b}"]
+    restart: "no"
+
+volumes:
+  app_data:
+  app_logs:
+  ollama_models:

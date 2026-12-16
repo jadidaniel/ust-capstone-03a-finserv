@@ -1,14 +1,14 @@
-"""Streamlit UI for the AML/KYC Investigation Assistant.
+"""AML/KYC Investigation Assistant (Streamlit).
 
 Run from the project root:  streamlit run ui/streamlit_app.py
 
-Demo mode: the sidebar switches between synthetic demo users (an investigator
-and two compliance officers). All data is synthetic, card data is never loaded,
-and SAR drafts go through the guardrail middleware and the LLM router.
+Nothing in this app files a report with a regulator. A Compliance Officer must
+approve every SAR draft, and the approved text is exported for manual filing.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -16,17 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import pandas as pd  # noqa: E402
-import streamlit as st  # noqa: E402
+import streamlit as st
 
-from app.guardrails.middleware import GuardrailViolation  # noqa: E402
-from app.hitl import APPROVED, NEEDS_REVISION, PENDING, REJECTED, ApprovalError  # noqa: E402
-from app.service import ROLE_LABELS, InvestigationService  # noqa: E402
+try:
+    from dotenv import load_dotenv
 
-RISK_ICON = {"HIGH": "🔴", "MEDIUM": "🟠", "LOW": "🟢"}
-STATUS_ICON = {PENDING: "⏳", NEEDS_REVISION: "✏️", APPROVED: "✅", REJECTED: "⛔"}
+    load_dotenv(ROOT / ".env")
+except ImportError:  # python-dotenv is optional at runtime
+    pass
 
-st.set_page_config(page_title="AML/KYC Investigation Assistant", page_icon="🛡️", layout="wide")
+from app.hitl import HITLError
+from app.service import DEMO_USERS, InvestigationService
+
+st.set_page_config(page_title="AML/KYC Investigation Assistant", layout="wide")
 
 
 @st.cache_resource
@@ -34,352 +36,216 @@ def get_service() -> InvestigationService:
     return InvestigationService()
 
 
-def show_error(exc: Exception) -> None:
-    if isinstance(exc, GuardrailViolation):
-        st.error(f"Blocked by guardrail {exc.result.control_id} ({exc.result.name}).")
-    else:
-        st.error(str(exc))
+svc = get_service()
 
 
-service = get_service()
+def render_faces(user: str, account: str) -> None:
+    """Possible face matches, shown for a person to verify. Never an identification."""
+    import base64
 
-# ---------------------------------------------------------------- sidebar
-with st.sidebar:
-    st.header("🛡️ FinServ AML/KYC")
-    user_id = st.selectbox(
-        "Signed in as (demo)",
-        list(service.users),
-        format_func=lambda uid: service.users[uid].label,
-    )
-    user = service.user(user_id)
-    principal = user.principal
-    st.caption(f"Role: **{ROLE_LABELS.get(user.role, user.role)}**")
-    st.divider()
-    st.caption(
-        "Synthetic data only. Card numbers are never loaded; memos and counterparty "
-        "accounts are masked. SAR drafts need Compliance Officer approval."
-    )
+    reviews = svc.face_review(user, account)
+    if svc.face_error:
+        st.warning("Face screening is off: " + svc.face_error)
+    for item in reviews:
+        m = item["match"]
+        st.warning(
+            f"Possible face match (similarity {m['similarity']:.2f}). Onboarding photo {m['probe_id']} vs watchlist entry "
+            f"{m['entry_id']}: {item['entry_label']}. This needs human verification and is not an identification."
+        )
+        c1, c2 = st.columns(2)
+        for col, key, cap in ((c1, "probe_svg", "Onboarding photo"), (c2, "entry_svg", "Watchlist entry")):
+            if item[key]:
+                raw = item[key]
+                mime = ("image/png" if raw[:4] == b"\x89PNG" else "image/jpeg" if raw[:2] == b"\xff\xd8"
+                        else "image/svg+xml")
+                uri = base64.b64encode(raw).decode()
+                col.markdown(f'<img src="data:{mime};base64,{uri}" width="160" alt="{cap}">', unsafe_allow_html=True)
+                col.caption(cap)
 
-st.title("AML/KYC Investigation Assistant")
-tab_portfolio, tab_investigate, tab_sars, tab_identity, tab_photo = st.tabs(
-    ["📊 Portfolio", "🔎 Investigate", "📝 SAR approvals", "🪪 Identity check", "📷 Photo check"]
+def render_watchlist(user: str, account: str) -> None:
+    """Possible watchlist matches, shown for a person to verify. Never an identification."""
+    if svc.watchlist_error:
+        st.warning("Watchlist screening is off: " + svc.watchlist_error)
+    for item in svc.watchlist_review(user, account):
+        h = item["hit"]
+        st.error(
+            f"Possible watchlist match ({h['confidence']} confidence) on {', '.join(h['matched_on'])}. "
+            f"Entry {item['entry_label']}. Name score {h['name_score']:.2f}, address score {h['address_score']:.2f}. "
+            "This needs human verification and is not an identification."
+        )
+
+
+# ------------------------------------------------------------------ sidebar
+st.sidebar.title("AML/KYC Assistant")
+user_id = st.sidebar.selectbox(
+    "Signed in as (demo login)", list(DEMO_USERS), format_func=lambda u: f"{DEMO_USERS[u]['name']} ({u})"
+)
+roles = DEMO_USERS[user_id]["roles"]
+is_officer = "compliance_officer" in roles
+st.sidebar.write(f"Role: **{', '.join(roles)}**")
+st.sidebar.caption("Demo identity only. Replace with SSO before real use.")
+if svc.ephemeral_secret:
+    st.sidebar.warning("OBO_SIGNING_SECRET is not set. Using a temporary secret for this run.")
+st.sidebar.info(
+    "Drafts only. A Compliance Officer must approve every SAR draft. "
+    "This app never files anything with a regulator."
 )
 
-# ---------------------------------------------------------------- portfolio
-with tab_portfolio:
-    try:
-        portfolio = service.portfolio(principal)
-    except Exception as exc:  # noqa: BLE001
-        show_error(exc)
-        portfolio = []
-    if portfolio:
-        counts = pd.Series([a.risk for a in portfolio]).value_counts()
-        c1, c2, c3 = st.columns(3)
-        c1.metric("High risk", int(counts.get("HIGH", 0)))
-        c2.metric("Medium risk", int(counts.get("MEDIUM", 0)))
-        c3.metric("Low risk", int(counts.get("LOW", 0)))
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Risk": f"{RISK_ICON[a.risk]} {a.risk}",
-                        "Account": a.account_id,
-                        "Typologies": ", ".join(sorted({f.typology for f in a.findings})) or "—",
-                        "Screening hits": ", ".join(m.entity_id for m in a.screening) or "—",
-                        "Transactions": a.transaction_count,
-                        "Period": f"{a.first_ts[:10]} → {a.last_ts[:10]}",
-                    }
-                    for a in portfolio
-                ]
-            ),
-            hide_index=True,
-            use_container_width=True,
-        )
+st.title("AML/KYC Investigation Assistant")
+tab_over, tab_alerts, tab_draft, tab_review, tab_audit = st.tabs(
+    ["Overview", "Alerts", "SAR draft", "Compliance review", "Audit"]
+)
 
-# ---------------------------------------------------------------- investigate
-with tab_investigate:
-    accounts = [a.account_id for a in portfolio]
+# ------------------------------------------------------------------ overview
+with tab_over:
+    ov = svc.overview()
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Transactions", ov["transactions"])
+    c2.metric("Accounts", ov["accounts"])
+    c3.metric("Sensitive values masked on load", ov["masked_values"])
+    c4.metric("Sanctions/PEP entries", ov["sanctions_entries"])
+    st.subheader("Account risk")
+    st.dataframe(svc.account_risk(), use_container_width=True, hide_index=True)
+    st.caption("Card numbers and other identifiers in free text are masked before analysis, display, or any model call.")
+
+# ------------------------------------------------------------------ alerts
+with tab_alerts:
+    findings = svc.findings()
+    rows = [
+        {"finding": f.finding_id, "typology": f.typology, "account": f.account_id, "score": f.score,
+         "band": f.band, "txn_ids": ", ".join(f.txn_ids), "summary": f.summary}
+        for f in findings
+    ]
+    kind = st.multiselect("Filter by typology", sorted({r["typology"] for r in rows}))
+    shown = [r for r in rows if not kind or r["typology"] in kind]
+    st.dataframe(shown, use_container_width=True, hide_index=True)
+    st.caption("Alerts are screening results for review, not conclusions about any person.")
+
+# ------------------------------------------------------------------ SAR draft
+with tab_draft:
+    accounts = [r["account_id"] for r in svc.account_risk() if r["alerts"] > 0]
     if not accounts:
-        st.info("No accounts assigned to you.")
+        st.info("No alerts to investigate.")
     else:
-        account_id = st.selectbox(
-            "Account",
-            accounts,
-            format_func=lambda a: f"{RISK_ICON[next(p.risk for p in portfolio if p.account_id == a)]} {a}",
+        account = st.selectbox("Account", accounts)
+        case = svc.case_file(account)
+        if not svc.can_view(user_id, account):
+            st.warning("You are not assigned to this account. Drafting will be refused.")
+        with st.expander("Evidence (masked)", expanded=False):
+            st.dataframe(case.transactions, use_container_width=True, hide_index=True)
+        render_faces(user_id, account)
+        render_watchlist(user_id, account)
+
+        mode_label = st.radio(
+            "Drafting mode",
+            ["Template (no LLM, fully grounded)", "LLM via guardrails (Claude, Ollama fallback)"],
+            horizontal=True,
         )
-        analysis = service.analyse(principal, account_id)
-        st.subheader(f"{account_id} · risk {RISK_ICON[analysis.risk]} {analysis.risk}")
-        st.caption(
-            f"{analysis.transaction_count} transactions, {analysis.first_ts} → {analysis.last_ts}"
-        )
+        mode = "template" if mode_label.startswith("Template") else "llm"
+        if st.button("Draft SAR narrative", type="primary"):
+            with st.spinner("Drafting..."):
+                st.session_state["outcome"] = svc.draft(user_id, account, mode)
 
-        left, right = st.columns([3, 2])
-        with left:
-            st.markdown("**Typology findings**")
-            if not analysis.findings:
-                st.success("No structuring, velocity or cross-border anomalies detected.")
-            for f in analysis.findings:
-                with st.expander(f"{RISK_ICON.get(f.severity, '')} {f.typology} ({f.severity})", expanded=True):
-                    st.write(f.summary)
-                    st.caption("Transactions: " + ", ".join(f.transaction_ids))
-        with right:
-            st.markdown("**Sanctions / PEP screening**")
-            if not analysis.screening:
-                st.success("No screening-list matches.")
-            for m in analysis.screening:
-                st.error(
-                    f"**{m.list_type}** match {m.entity_id}: {m.role.replace('_', ' ')} "
-                    f"*{m.screened_name}* ({m.match_type}, score {m.score:.2f})"
-                    + (f" — {', '.join(m.transaction_ids)}" if m.transaction_ids else "")
-                )
-
-        st.markdown("**Transactions (masked)**")
-        flagged = set(analysis.flagged_transaction_ids)
-        txns = pd.DataFrame(service.transactions(principal, account_id))
-        txns.insert(0, "flag", txns["transaction_id"].map(lambda t: "⚠️" if t in flagged else ""))
-        st.dataframe(txns, hide_index=True, use_container_width=True)
-
-        st.divider()
-        st.markdown("**Draft a SAR narrative**")
-        if user.role != "investigator":
-            st.info("Only investigators draft SARs. Compliance Officers review them in the SAR approvals tab.")
-        elif not flagged:
-            st.info("Nothing suspicious was found for this account, so there is nothing to report.")
-        else:
-            mode = st.radio(
-                "Drafting mode",
-                ["llm", "template"],
-                format_func=lambda m: "LLM (Claude, Ollama fallback)" if m == "llm" else "Deterministic template",
-                horizontal=True,
-            )
-            if st.button("Draft SAR", type="primary"):
-                with st.spinner("Drafting through the guardrails…"):
-                    try:
-                        case = service.draft_sar(principal, account_id, mode)
-                        st.session_state["last_sar"] = case.sar_id
-                        if case.status == PENDING:
-                            st.success(f"{case.sar_id} drafted and sent for Compliance Officer approval.")
-                        else:
-                            st.warning(f"{case.sar_id} failed the citation checks; it needs revision.")
-                    except Exception as exc:  # noqa: BLE001
-                        show_error(exc)
-
-# ---------------------------------------------------------------- SARs
-with tab_sars:
-    status_filter = st.selectbox(
-        "Status", ["All", PENDING, NEEDS_REVISION, APPROVED, REJECTED], index=0
-    )
-    cases = service.list_sars(principal, None if status_filter == "All" else status_filter)
-    if not cases:
-        st.info("No SARs yet. Draft one from the Investigate tab.")
-    for case in cases:
-        title = (
-            f"{STATUS_ICON.get(case.status, '')} {case.sar_id} · {case.account_id} · "
-            f"{case.status} · drafted by {case.drafted_by} ({case.provider})"
-        )
-        with st.expander(title, expanded=case.sar_id == st.session_state.get("last_sar")):
-            check = case.citation_check
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Risk", case.risk or "—")
-            m2.metric("Citation check", "pass" if check.get("passed") else "fail")
-            m3.metric("Groundedness", f"{case.groundedness:.2f}" if case.groundedness is not None else "—")
-            m4.metric("Cited transactions", len(check.get("cited_ids", [])))
-            if case.fallback_reason:
-                st.caption(f"Template used: {case.fallback_reason}.")
-            for issue in check.get("issues", []):
-                st.warning(issue)
-            st.text_area(
-                "Narrative", case.narrative, height=360, disabled=True, key=f"n-{case.sar_id}"
-            )
-            st.caption("Flagged transactions: " + ", ".join(case.flagged_ids))
-
-            if case.status in (APPROVED, REJECTED):
-                st.write(f"**{case.status}** by {case.decided_by} at {case.decided_at}: {case.decision_comment}")
-            elif case.status == PENDING and user.role == "compliance_officer":
-                if case.drafted_by == user.user_id:
-                    st.info("You drafted this SAR, so another Compliance Officer must decide it.")
-                else:
-                    comment = st.text_area(
-                        "Decision comment (required)", key=f"c-{case.sar_id}",
-                        placeholder="Reviewed evidence and citations; reason for decision…",
+        outcome = st.session_state.get("outcome")
+        if outcome:
+            (st.success if outcome.ok else st.error)(outcome.message)
+            if outcome.provider:
+                st.caption(f"Answered by: {outcome.provider}")
+            if outcome.guard_results:
+                with st.expander("Guardrail trace (24 controls)"):
+                    st.dataframe(
+                        [{"control": r.control_id, "layer": r.layer, "name": r.name,
+                          "action": r.action.value, "detail": r.detail} for r in outcome.guard_results],
+                        use_container_width=True, hide_index=True,
                     )
-                    a, r = st.columns(2)
-                    for col, label, fn in (
-                        (a, "Approve for filing", service.approve_sar),
-                        (r, "Reject", service.reject_sar),
-                    ):
-                        if col.button(label, key=f"{label}-{case.sar_id}"):
-                            try:
-                                fn(principal, case.sar_id, comment)
-                                st.rerun()
-                            except (ApprovalError, PermissionError) as exc:
-                                show_error(exc)
-            elif case.status == PENDING:
-                st.info("Waiting for a Compliance Officer decision.")
 
-            with st.popover("Audit trail"):
-                st.dataframe(pd.DataFrame(service.sar_events(principal, case.sar_id)), hide_index=True)
-
-# ---------------------------------------------------------------- identity check
-VERDICT_ICON = {"FRAUD": "🔴", "GENUINE": "🟢"}
-SEVERITY_ICON = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "OK": "🟢"}
-FEATURE_HELP = {
-    "gid_valid": "ID format and check digit are valid",
-    "gid_issued": "ID exists in the registry",
-    "gid_name_sim": "Name similarity to the ID's registry record",
-    "gid_addr_sim": "Address similarity to the ID's registry record",
-    "bm25_top": "Best BM25 score against the registry (normalised)",
-    "best_name_sim": "Best name similarity across the registry",
-    "best_addr_sim": "Best address similarity across the registry",
-    "dup_identity": "Same name and address under a different ID",
-    "name_shape_ok": "Name has given and family name, letters only",
-    "name_placeholder": "Name is a placeholder",
-    "addr_shape_ok": "Address has house number and street",
-    "addr_placeholder": "Address is a PO box or placeholder",
-    "name_tokens": "Number of name tokens (capped)",
-}
-
-with tab_identity:
-    st.markdown(
-        "Matches **name, address and government ID** against the KYC registry using **BM25** "
-        "and **character n-gram similarity**, then a **logistic-regression classifier** predicts "
-        "whether the customer is **FRAUD** or **GENUINE**. The check uses only these three fields. "
-        "No LLM is called and the submission is not stored."
-    )
-    with st.form("identity_form", clear_on_submit=False):
-        f_name = st.text_input("Full name", placeholder="e.g. Amara Lindqvist-Osei", max_chars=100)
-        f_address = st.text_input(
-            "Address", placeholder="e.g. 14 Harrow Gate, Brackenview, R3K 2T9, CA", max_chars=200
-        )
-        f_gid = st.text_input(
-            "Government ID (reference)",
-            placeholder="GID-12345678",
-            max_chars=32,
-            help="Synthetic reference format GID-12345678. Real government ID numbers are refused and never stored.",
-        )
-        submitted = st.form_submit_button("Check identity", type="primary")
-
-    if submitted:
-        if not (f_name.strip() and f_address.strip() and f_gid.strip()):
-            st.error("Name, address and government ID are all required.")
-        else:
-            try:
-                st.session_state["identity_result"] = service.verify_identity(
-                    principal, f_name, f_address, f_gid
-                )
-            except Exception as exc:  # noqa: BLE001
-                st.session_state.pop("identity_result", None)
-                show_error(exc)
-
-    result = st.session_state.get("identity_result")
-    if result is not None:
         st.divider()
-        if result.verdict == "FRAUD":
-            st.error(f"{VERDICT_ICON[result.verdict]} **Predicted FRAUD** · fraud probability {result.fraud_probability:.0%}")
+        st.subheader("Cases for this account")
+        existing = svc.cases.list_cases(account_id=account)
+        if not existing:
+            st.caption("No drafts yet.")
         else:
-            st.success(f"{VERDICT_ICON[result.verdict]} **Predicted GENUINE** · fraud probability {result.fraud_probability:.0%}")
-        st.caption(f"Checked: {result.name} · {result.address} · {result.govt_id}")
-
-        left, right = st.columns([3, 2])
-        with left:
-            st.markdown("**Explanations**")
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Severity": f"{SEVERITY_ICON[s.severity]} {s.severity}", "Check": s.code, "Finding": s.message}
-                        for s in result.signals
-                    ]
-                ),
-                hide_index=True,
-                use_container_width=True,
+            labels = {c["case_id"]: f"{c['case_id']}  [{c['status']}]  by {c['author']}" for c in existing}
+            default = outcome.case_id if outcome and outcome.case_id in labels else None
+            options = list(labels)
+            case_id = st.selectbox(
+                "Case", options, format_func=lambda c: labels[c],
+                index=options.index(default) if default else 0,
             )
-            st.markdown("**Top drivers of the prediction** (positive pushes toward FRAUD)")
-            st.dataframe(
-                pd.DataFrame(
-                    [{"Feature": f, "Value": result.features[f], "Contribution": c, "Meaning": FEATURE_HELP[f]}
-                     for f, c in result.drivers]
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
-        with right:
-            st.markdown("**Closest registry matches (BM25 + similarity)**")
-            if not result.candidates:
-                st.info("No similar records.")
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Govt ID": c.govt_id, "Name": c.name, "Address": c.address,
-                         "BM25": c.bm25, "Name sim": c.name_similarity, "Address sim": c.address_similarity}
-                        for c in result.candidates
-                    ]
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
-            if result.matched_record:
-                st.caption(f"Registry record for this ID: {result.matched_record['name']} · {result.matched_record['address']}")
-        with st.expander("All features"):
-            st.dataframe(
-                pd.DataFrame([{"Feature": k, "Value": v, "Meaning": FEATURE_HELP[k]} for k, v in result.features.items()]),
-                hide_index=True,
-                use_container_width=True,
-            )
+            row = svc.cases.get(case_id)
+            editable = row["status"] in ("DRAFT", "REJECTED")
+            text = st.text_area("Narrative", row["narrative"], height=420, disabled=not editable,
+                                key=f"text-{case_id}-{row['updated_at']}")
+            issues = svc.validate(text, account)
+            if issues:
+                st.error("Validation issues (submission is blocked until fixed):")
+                for i in issues:
+                    st.write(f"- {i}")
+            else:
+                st.success("Validation passed: sections present, every figure cited to a known txn_id.")
+            if row["status"] == "REJECTED":
+                st.warning(f"Rejected by {row['approver']}: {row['decision_note']}")
 
-    m = service.classifier.describe()
-    st.caption(
-        f"Classifier trained on {m['samples']} synthetic examples. Holdout accuracy "
-        f"{m['holdout_accuracy']:.0%}, fraud precision {m['holdout_fraud_precision']:.0%}, "
-        f"recall {m['holdout_fraud_recall']:.0%}. Synthetic data: these scores show the pipeline "
-        "works, not performance on real customers."
-    )
+            b1, b2 = st.columns(2)
+            try:
+                if b1.button("Save edits", disabled=not editable or text == row["narrative"]):
+                    svc.edit(user_id, case_id, text)
+                    st.rerun()
+                if b2.button("Submit for Compliance Officer review", disabled=row["status"] != "DRAFT" or bool(issues)):
+                    svc.submit(user_id, case_id)
+                    st.rerun()
+            except HITLError as exc:
+                st.error(str(exc))
 
-# ---------------------------------------------------------------- photo check
-PHOTO_ICON = {"OK": "🟢", "MEDIUM": "🟡", "HIGH": "🟠", "CRITICAL": "🔴"}
+# ------------------------------------------------------------------ review
+with tab_review:
+    if not is_officer:
+        st.info("Only a Compliance Officer can review and approve. Switch user in the sidebar.")
+    else:
+        pending = svc.cases.list_cases(status="PENDING_REVIEW")
+        if not pending:
+            st.caption("No cases waiting for review.")
+        for c in pending:
+            with st.expander(f"{c['case_id']} | {c['account_id']} | drafted by {c['author']}", expanded=True):
+                render_faces(user_id, c["account_id"])
+                render_watchlist(user_id, c["account_id"])
+                st.text(c["narrative"])
+                problems = svc.validate(c["narrative"], c["account_id"])
+                if problems:
+                    st.error("Validation issues: " + "; ".join(problems))
+                note = st.text_input("Decision note (required)", key=f"note-{c['case_id']}")
+                a, r = st.columns(2)
+                try:
+                    if a.button("Approve", key=f"ap-{c['case_id']}", type="primary"):
+                        svc.approve(user_id, c["case_id"], note)
+                        st.rerun()
+                    if r.button("Reject", key=f"rj-{c['case_id']}"):
+                        svc.reject(user_id, c["case_id"], note)
+                        st.rerun()
+                except HITLError as exc:
+                    st.error(str(exc))
 
-with tab_photo:
-    st.markdown(
-        "Quality and reuse checks on a photo: readable JPEG or PNG, not blank, not too small, "
-        "and not already checked in this session. **No face matching** is done, so this does "
-        "not confirm who is in the photo."
-    )
-    f_photo = st.file_uploader("Photo (JPEG or PNG, max 5 MB)", type=["jpg", "jpeg", "png"], key="photo_upload")
-    if st.button("Check photo", type="primary", disabled=f_photo is None):
+    st.divider()
+    st.subheader("Approved drafts")
+    for c in svc.cases.list_cases(status="APPROVED"):
+        st.write(f"{c['case_id']} | {c['account_id']} | approved by {c['approver']}")
         try:
-            st.session_state["photo_result"] = service.check_photo(principal, f_photo.getvalue())
-        except Exception as exc:  # noqa: BLE001
-            st.session_state.pop("photo_result", None)
-            show_error(exc)
-    photo_result = st.session_state.get("photo_result")
-    if photo_result is not None:
-        if photo_result.tamper_verdict == "TAMPERED":
-            st.error(
-                f"🔴 **CNN: likely TAMPERED** · probability {photo_result.tamper_probability:.0%}. "
-                "The photo may be a screen re-capture, edited, pasted or low-resolution copy."
-            )
-        else:
-            st.success(
-                f"🟢 **CNN: looks GENUINE** · tamper probability {photo_result.tamper_probability:.0%}"
-            )
-        worst = [s for s in photo_result.signals if s.severity != "OK"]
-        if worst:
-            st.warning(f"{len(worst)} photo check(s) raised a signal.")
-        else:
-            st.info("Quality and reuse checks passed.")
-        tm = service.tamper_detector().metrics
-        if tm:
-            st.caption(
-                f"CNN trained on {tm['samples']} synthetic images. Holdout accuracy "
-                f"{tm['holdout_accuracy']:.0%}, tamper recall {tm['holdout_tamper_recall']:.0%}, "
-                f"precision {tm['holdout_tamper_precision']:.0%}. Synthetic data only: "
-                "not validated on real submitted photos."
-            )
-        st.write(f"{photo_result.format} {photo_result.width}×{photo_result.height} · sha256 `{photo_result.sha256}`")
+            export = svc.export(user_id, c["case_id"])
+            st.download_button("Download approved draft (not filed)", export, file_name=f"{c['case_id']}.txt",
+                               key=f"dl-{c['case_id']}")
+        except HITLError as exc:
+            st.error(str(exc))
+
+# ------------------------------------------------------------------ audit
+with tab_audit:
+    ok = svc.audit_ok()
+    (st.success if ok else st.error)("Audit chain verified." if ok else "AUDIT CHAIN BROKEN: possible tampering.")
+    tail = svc.audit_tail()
+    if tail:
         st.dataframe(
-            pd.DataFrame([{"Severity": f"{PHOTO_ICON[s.severity]} {s.severity}", "Check": s.code, "Finding": s.message}
-                          for s in photo_result.signals]),
-            hide_index=True,
-            use_container_width=True,
+            [{k: v for k, v in json.loads(line).items() if k in ("seq", "ts", "event", "case_id", "user_id", "status",
+                                                                   "blocked_by", "provider")} for line in tail],
+            use_container_width=True, hide_index=True,
         )
-        if f_photo is not None:
-            st.image(f_photo, width=260)
+    else:
+        st.caption("No audit entries yet.")

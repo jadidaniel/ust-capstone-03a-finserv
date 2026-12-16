@@ -1,11 +1,11 @@
-entity_id,name,entity_type,list_type,program,country,aliases,date_listed,source
-SYN-SAN-001,Kestrel Ridge Trading LLC,ORGANIZATION,SANCTIONS,SYNTHETIC-PROLIFERATION,XX,Kestrel Ridge Trading|KR Trading LLC,2025-03-14,SYNTHETIC_TEST_DATA
-SYN-SAN-002,Synthetic Offshore Holdings Ltd,ORGANIZATION,SANCTIONS,SYNTHETIC-FINANCE,XX,SOH Ltd,2025-07-02,SYNTHETIC_TEST_DATA
-SYN-SAN-003,Varnel Okoro-Testa,INDIVIDUAL,SANCTIONS,SYNTHETIC-NARCOTICS,XX,V. Okoro-Testa|Varnel Testa,2024-11-20,SYNTHETIC_TEST_DATA
-SYN-SAN-004,Bluewake Maritime Shell Co,ORGANIZATION,SANCTIONS,SYNTHETIC-SHIPPING,XX,Bluewake Shipping,2025-01-09,SYNTHETIC_TEST_DATA
-SYN-SAN-005,Ilsa Quornvault,INDIVIDUAL,SANCTIONS,SYNTHETIC-CYBER,XX,I. Quornvault,2026-02-18,SYNTHETIC_TEST_DATA
-SYN-SAN-006,Northgate Placeholder Exchange,ORGANIZATION,SANCTIONS,SYNTHETIC-CRYPTO,XX,NPX Exchange,2026-05-27,SYNTHETIC_TEST_DATA
-SYN-PEP-007,Minister Dorrin Fakewell,INDIVIDUAL,PEP,SYNTHETIC-PEP-DOMESTIC,XX,Dorrin Fakewell,2023-09-01,SYNTHETIC_TEST_DATA
-SYN-PEP-008,Governor Aleta Mockridge,INDIVIDUAL,PEP,SYNTHETIC-PEP-FOREIGN,XX,A. Mockridge,2024-04-12,SYNTHETIC_TEST_DATA
-SYN-PEP-009,Ambassador Corvin Testerly,INDIVIDUAL,PEP,SYNTHETIC-PEP-FOREIGN,XX,Corvin Testerly,2022-12-05,SYNTHETIC_TEST_DATA
-SYN-PEP-010,Senator Pell Dummaro,INDIVIDUAL,PEP,SYNTHETIC-PEP-DOMESTIC,XX,P. Dummaro,2025-10-30,SYNTHETIC_TEST_DATA
+entity_id,name,entity_type,country,list_source,reason
+SAN-0001,Halcyon Reach Exports,ENTITY,Freedonia,SYNTHETIC-TEST,Fictional trade-based laundering front
+SAN-0002,Zorvan Maritime Holdings,ENTITY,Atlantia,SYNTHETIC-TEST,Fictional shipping sanctions evasion
+SAN-0003,Kestrel Bridge Trading LLC,ENTITY,Ruritania,SYNTHETIC-TEST,Fictional shell company
+SAN-0004,Nordavia Freight Syndicate,ENTITY,Nordavia,SYNTHETIC-TEST,Fictional smuggling network
+SAN-0005,Tarkwin Capital Partners,ENTITY,Elbonia,SYNTHETIC-TEST,Fictional proliferation financing
+SAN-0006,Blue Harbor Metals FZE,ENTITY,Zubrowka,SYNTHETIC-TEST,Fictional precious metals diversion
+SAN-0007,Ignatius Prell,PEP,Freedonia,SYNTHETIC-TEST,Fictional former minister (politically exposed)
+SAN-0008,Marisol Quenby-Ardent,PEP,Atlantia,SYNTHETIC-TEST,Fictional senior official (politically exposed)
+SAN-0009,Osric Vantelle,PEP,Ruritania,SYNTHETIC-TEST,Fictional state enterprise director (politically exposed)
+SAN-0010,Ostrava Delta Imports,ENTITY,Elbonia,SYNTHETIC-TEST,Fictional import-export front

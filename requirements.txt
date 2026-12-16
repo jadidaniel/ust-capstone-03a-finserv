@@ -1,12 +1,8 @@
 fastapi
 uvicorn
-anthropic
+anthropic==2.20.0
 httpx
 streamlit
 duckdb
 pytest
 python-dotenv
-pillow
-scikit-learn
-numpy
-torch

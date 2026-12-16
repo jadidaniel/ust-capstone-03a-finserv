@@ -1,247 +1,244 @@
-"""Investigation service: wires the analyzer, guardrails, SAR drafter and HITL store.
+"""Application service: wires analytics, guardrails, the LLM router, and HITL.
 
-Users come from ``FINSERV_USERS`` (``user_id:role:api_key`` entries separated by
-``;``). Without it, demo users with random per-process keys are created, which
-is what the Streamlit app uses. Keys are held only as SHA-256 hashes inside the
-guardrail middleware.
+DEMO IDENTITY: ``DEMO_USERS`` stands in for real SSO. Replace it with your
+identity provider before any real use. OBO tokens are issued locally with
+``OBO_SIGNING_SECRET``; if that variable is unset a random per-process secret is
+used (tokens die on restart) and ``ephemeral_secret`` is True.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
-from app.agents.aml_analyzer import DEFAULT_DATA_DIR, AccountAnalysis, AMLAnalyzer, Thresholds
-from app.agents.identity_classifier import IdentityClassifier
-from app.agents.tamper_cnn import DEFAULT_MODEL_PATH, TAMPERED, TamperDetector
-from app.agents.identity_verifier import (
-    Signal,
-    IdentityResult,
-    IdentityVerifier,
-    PhotoResult,
-    Registry,
-    check_photo,
+from app.agents.narrative import (
+    build_prompt, evidence_text, template_narrative, validate_narrative,
 )
-from app.agents.sar_drafter import SARDrafter
+from app.analytics import AMLAnalyzer
+from app.biometrics import BiometricError, FaceScreener
+from app.watchlist_search import WatchlistError, WatchlistScreener
 from app.guardrails.middleware import (
-    DEFAULT_ROLE_ACTIONS,
-    GuardrailConfig,
-    GuardrailMiddleware,
-    Principal,
-    RelationStore,
-    ToolCall,
-    hash_api_key,
+    AuditLog, ControlResult, OIDCVerifier, Document, GuardrailConfig, GuardrailMiddleware,
+    GuardrailRequest, RelationshipStore, UserContext, issue_obo_token, verify_audit_chain,
 )
-from app.hitl import SARCase, SARStore
+from app.hitl import Actor, CaseStore, HITLError
+from app.llm_router import get_breaker
 
-DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data" / "sar_cases.duckdb"
+ROOT = Path(__file__).resolve().parents[1]
+TENANT = "finserv-demo"
 
-ROLE_LABELS = {
-    "investigator": "AML Investigator",
-    "compliance_officer": "Compliance Officer",
-}
-
-ROLE_ACTIONS = {
-    **DEFAULT_ROLE_ACTIONS,
-    "investigator": DEFAULT_ROLE_ACTIONS["investigator"]
-    | {"view_analysis", "draft_sar", "verify_identity", "check_photo"},
-    "compliance_officer": frozenset(
-        {"view_analysis", "query_cases", "approve_sar", "reject_sar", "verify_identity", "check_photo"}
-    ),
+DEMO_USERS: dict[str, dict[str, Any]] = {
+    "analyst1": {"name": "Analyst One", "roles": ("analyst",), "accounts": "*"},
+    "analyst2": {"name": "Analyst Two (limited)", "roles": ("analyst",), "accounts": ["ACC-1001", "ACC-4478"]},
+    "officer1": {"name": "Compliance Officer One", "roles": ("compliance_officer",), "accounts": "*"},
+    "officer2": {"name": "Compliance Officer Two", "roles": ("compliance_officer",), "accounts": "*"},
 }
 
 
-@dataclass(frozen=True)
-class User:
-    user_id: str
-    role: str
-    api_key: str
-
-    @property
-    def principal(self) -> Principal:
-        return Principal(self.user_id, frozenset({self.role}))
-
-    @property
-    def label(self) -> str:
-        return f"{self.user_id} ({ROLE_LABELS.get(self.role, self.role)})"
-
-
-def users_from_env(value: str | None = None) -> list[User]:
-    raw = value if value is not None else os.environ.get("FINSERV_USERS", "")
-    users = []
-    for entry in filter(None, (e.strip() for e in raw.split(";"))):
-        parts = entry.split(":", 2)
-        if len(parts) != 3 or not all(p.strip() for p in parts):
-            raise ValueError("FINSERV_USERS entries must look like user_id:role:api_key")
-        users.append(User(parts[0].strip(), parts[1].strip(), parts[2].strip()))
-    return users
-
-
-def demo_users() -> list[User]:
-    return [
-        User("investigator.demo", "investigator", secrets.token_urlsafe(24)),
-        User("officer.demo", "compliance_officer", secrets.token_urlsafe(24)),
-        User("officer2.demo", "compliance_officer", secrets.token_urlsafe(24)),
-    ]
+@dataclass
+class DraftOutcome:
+    ok: bool
+    message: str
+    case_id: str | None = None
+    narrative: str = ""
+    issues: list[str] = field(default_factory=list)
+    provider: str | None = None
+    blocked_by: str | None = None
+    guard_results: list[ControlResult] = field(default_factory=list)
 
 
 class InvestigationService:
     def __init__(
         self,
         *,
-        data_dir: str | Path | None = None,
-        store_path: str | Path | None = None,
-        users: Iterable[User] | None = None,
-        llm: Callable[..., Any] | None = None,
-        thresholds: Thresholds | None = None,
-        assignments: dict[str, Iterable[str]] | None = None,
+        transactions_csv: str | Path | None = None,
+        sanctions_csv: str | Path | None = None,
+        audit_path: str | Path | None = None,
+        db_path: str | Path | None = None,
+        llm_call: Callable[..., Any] | None = None,
+        obo_secret: str | None = None,
     ) -> None:
-        self.analyzer = AMLAnalyzer(data_dir, thresholds)
-        base = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
-        self.registry = Registry.from_csv(base / "kyc_customers.csv")
-        self.classifier = IdentityClassifier().fit(self.registry)
-        self.identity = IdentityVerifier(self.registry, self.classifier)
-        self._photo_seen: dict[str, int] = {}
-        self._tamper: TamperDetector | None = None  # loaded on first photo check
-        self._tamper_path = DEFAULT_MODEL_PATH
-        self.users = {u.user_id: u for u in (list(users) if users is not None else users_from_env() or demo_users())}
-
-        # Case assignment drives ReBAC (L3.1). Default: every investigator is
-        # assigned to every account; officers supervise every account.
-        self.relations = RelationStore()
-        accounts = self.analyzer.accounts()
-        for user in self.users.values():
-            if user.role == "investigator":
-                assigned = (assignments or {}).get(user.user_id, accounts) if assignments is not None else accounts
-                for account in assigned:
-                    self.relations.add(f"user:{user.user_id}", "assignee", f"case:{account}")
-            elif user.role == "compliance_officer":
-                for account in accounts:
-                    self.relations.add(f"user:{user.user_id}", "supervisor", f"case:{account}")
-
-        config = GuardrailConfig(
-            api_keys={hash_api_key(u.api_key): u.principal for u in self.users.values()},
-            relations=self.relations,
-            role_actions=dict(ROLE_ACTIONS),
-            allowed_tools=frozenset().union(*ROLE_ACTIONS.values()),
-            opa_url=os.environ.get("OPA_URL") or None,
+        self.face_screener = None
+        self.face_error: str | None = None
+        face_root = Path(os.environ.get("FACE_ROOT") or ROOT / "data" / "faces")
+        face_inv = Path(os.environ.get("FACE_INVENTORY_CSV") or ROOT / "data" / "face_inventory.csv")
+        face_probes = Path(os.environ.get("FACE_PROBES_CSV") or face_root / "probes.csv")
+        if os.environ.get("FACE_SCREENING", "on").lower() != "off" and face_inv.exists() and face_probes.exists():
+            try:
+                self.face_screener = FaceScreener(face_inv, face_probes, face_root)
+            except BiometricError as exc:  # misconfigured inventory: run without face screening, say why
+                self.face_error = str(exc)
+        self.watchlist = None
+        self.watchlist_error: str | None = None
+        wl_csv = Path(os.environ.get("WATCHLIST_CSV") or ROOT / "data" / "regulatory_watchlist.csv")
+        kyc_csv = Path(os.environ.get("KYC_CSV") or ROOT / "data" / "customer_kyc.csv")
+        if os.environ.get("WATCHLIST_SCREENING", "on").lower() != "off" and wl_csv.exists() and kyc_csv.exists():
+            try:
+                self.watchlist = WatchlistScreener(wl_csv, kyc_csv)
+            except WatchlistError as exc:  # misconfigured data: run without watchlist screening, say why
+                self.watchlist_error = str(exc)
+        self.analyzer = AMLAnalyzer(
+            transactions_csv or ROOT / "data" / "aml_transactions.csv",
+            sanctions_csv or ROOT / "data" / "sanctions_list.csv",
+            face_screener=self.face_screener,
+            watchlist_screener=self.watchlist,
         )
-        self.middleware = GuardrailMiddleware(config)
-        self.drafter = SARDrafter(
-            self.middleware, llm, reporting_threshold=self.analyzer.t.reporting_threshold
+        env_secret = os.environ.get("OBO_SIGNING_SECRET", "")
+        self.ephemeral_secret = not (obo_secret or env_secret)
+        self._secret = obo_secret or env_secret or secrets.token_hex(32)
+
+        self.audit_path = Path(audit_path or os.environ.get("AUDIT_LOG_PATH") or ROOT / "logs" / "audit.jsonl")
+        self.audit = AuditLog(self.audit_path)  # one shared instance keeps the hash chain consistent
+        self.relationships = RelationshipStore()
+        for uid, u in DEMO_USERS.items():
+            for acct in (self.analyzer.accounts() if u["accounts"] == "*" else u["accounts"]):
+                self.relationships.add(f"user:{uid}", "viewer", f"doc:case-{acct}")
+
+        self.config = GuardrailConfig(
+            obo_secret=self._secret, audit_log_path=str(self.audit_path), max_output_tokens=1500,
         )
-        path = store_path or os.environ.get("SAR_STORE_PATH") or DEFAULT_STORE
-        self.store = SARStore(path, self.middleware)
+        self.breaker = get_breaker()
+        self.oidc = OIDCVerifier(issuer="https://idp.demo.local", audience=self.config.obo_audience, secret=self._secret)
+        self.guard = GuardrailMiddleware(self.config, relationships=self.relationships, audit=self.audit,
+                                         oidc=self.oidc, circuit_breaker=self.breaker)
+        self.cases = CaseStore(db_path or ROOT / "data" / "app.db", self.audit)
+        self.llm_call = llm_call  # None means app.llm_router.generate (Claude, then Ollama)
 
-    # ------------------------------------------------------------ identity
+    # ------------------------------------------------------------------ identity
+    @staticmethod
+    def actor(user_id: str) -> Actor:
+        return Actor(user_id, tuple(DEMO_USERS[user_id]["roles"]))
 
-    def authenticate(self, api_key: str | None) -> Principal:
-        result = self.middleware.authenticate(api_key)
-        if not result.passed:
-            raise PermissionError(result.detail)
-        return result.value
+    def _user_ctx(self, user_id: str) -> UserContext:
+        token = issue_obo_token(self._secret, subject=user_id, tenant_id=TENANT, scopes=["llm:invoke"],
+                                audience=self.config.obo_audience, ttl_seconds=300)
+        vkey = self.guard.virtual_keys.issue(user_id=user_id, tenant_id=TENANT, ttl_s=300)
+        return UserContext(user_id, TENANT, tuple(DEMO_USERS[user_id]["roles"]), token, vkey,
+                           self.oidc.issue_demo_token(user_id, ttl_s=300))
 
-    def user(self, user_id: str) -> User:
-        return self.users[user_id]
+    def can_view(self, user_id: str, account_id: str) -> bool:
+        return self.relationships.check(user_id, "viewer", f"case-{account_id}")
 
-    def _require(self, principal: Principal, action: str, account_id: str | None = None) -> None:
-        result = self.middleware.evaluate_policy(
-            principal, ToolCall(action, resource=f"case:{account_id}" if account_id else None)
+    # ------------------------------------------------------------------ analytics
+    def findings(self):
+        return self.analyzer.all_findings()
+
+    def account_risk(self):
+        return self.analyzer.account_risk()
+
+    def overview(self):
+        return self.analyzer.overview()
+
+    def case_file(self, account_id: str):
+        return self.analyzer.build_case(account_id)
+
+    def watchlist_review(self, user_id: str, account_id: str) -> list[dict[str, Any]]:
+        """Possible watchlist matches for the reviewing person. Needs access to the account."""
+        if not self.can_view(user_id, account_id) or not self.watchlist:
+            return []
+        return [{"hit": h, "entry_label": self.watchlist.entry_label(h["entry_id"])}
+                for h in self.case_file(account_id).watchlist_hits]
+
+    def face_review(self, user_id: str, account_id: str) -> list[dict[str, Any]]:
+        """Possible face matches with both images, for the reviewing person. Needs access to the account."""
+        if not self.can_view(user_id, account_id) or not self.face_screener:
+            return []
+        out = []
+        for m in self.case_file(account_id).face_matches:
+            out.append({
+                "match": m,
+                "entry_label": self.face_screener.entry_label(m["entry_id"]),
+                "probe_svg": self.face_screener.image_for_review("probe", m["probe_id"]),
+                "entry_svg": self.face_screener.image_for_review("entry", m["entry_id"]),
+            })
+        return out
+
+    # ------------------------------------------------------------------ drafting
+    def validate(self, narrative: str, account_id: str) -> list[str]:
+        case = self.case_file(account_id)
+        return validate_narrative(narrative, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
+
+    def draft(self, user_id: str, account_id: str, mode: str = "template") -> DraftOutcome:
+        """mode: 'template' (no LLM) or 'llm' (through the guardrail middleware and LLM router)."""
+        case = self.case_file(account_id)
+        if not case.findings:
+            return DraftOutcome(False, "No alerts for this account, nothing to draft.")
+        actor = self.actor(user_id)
+
+        if mode == "template":
+            if not self.can_view(user_id, account_id):
+                return DraftOutcome(False, "Access denied: you are not assigned to this account.", blocked_by="C09")
+            text, provider, guard_results = template_narrative(case), "template", []
+        else:
+            doc = Document(f"case-{account_id}", TENANT, evidence_text(case))
+            text, provider, guard_results = "", None, []
+            issues: list[str] = []
+            for attempt in range(2):  # one automatic repair pass
+                req = GuardrailRequest(
+                    user=self._user_ctx(user_id), prompt=build_prompt(case, issues or None),
+                    documents=[doc], action="draft_sar",
+                )
+                resp = self.guard.run(req, self.llm_call, max_tokens=self.config.max_output_tokens)
+                guard_results = resp.results
+                if resp.status != "ok":
+                    msg = {
+                        "blocked": f"Blocked by guardrail {resp.blocked_by}.",
+                        "error": "No language model is reachable (Claude and Ollama both failed). "
+                                 "Use template mode, or check your API key, proxy URL, or local Ollama.",
+                    }.get(resp.status, f"Request not completed ({resp.status}).")
+                    return DraftOutcome(False, msg, blocked_by=resp.blocked_by, guard_results=guard_results)
+                text, provider = resp.text, resp.provider
+                issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
+                if not issues:
+                    break
+
+        issues = validate_narrative(text, case.txn_ids, require_biometric_caveat=bool(case.face_matches or case.watchlist_hits))
+        case_id = self.cases.create_draft(
+            account_id, text, actor, source=mode, provider=provider,
+            finding_ids=[f.finding_id for f in case.findings],
         )
-        if not result.passed:
-            raise PermissionError(result.detail)
+        note = "Draft saved." if not issues else "Draft saved with validation issues. Fix them before submitting."
+        return DraftOutcome(True, note, case_id, text, issues, provider, None, guard_results)
 
-    def _assigned(self, principal: Principal, account_id: str) -> bool:
-        subject, case = f"user:{principal.user_id}", f"case:{account_id}"
-        return any(
-            (subject, rel, case) in self.relations._tuples for rel in ("assignee", "supervisor")
-        )
+    # ------------------------------------------------------------------ workflow
+    def edit(self, user_id: str, case_id: str, narrative: str) -> dict[str, Any]:
+        self._require_access(user_id, case_id)
+        return self.cases.update_narrative(case_id, narrative, self.actor(user_id))
 
-    # ------------------------------------------------------------ analysis
+    def submit(self, user_id: str, case_id: str) -> dict[str, Any]:
+        row = self._require_access(user_id, case_id)
+        issues = self.validate(row["narrative"], row["account_id"])
+        return self.cases.submit(case_id, self.actor(user_id), issues)
 
-    def portfolio(self, principal: Principal) -> list[AccountAnalysis]:
-        self._require(principal, "view_analysis")
-        return [a for a in self.analyzer.portfolio() if self._assigned(principal, a.account_id)]
+    def approve(self, user_id: str, case_id: str, note: str) -> dict[str, Any]:
+        row = self._require_access(user_id, case_id)
+        issues = self.validate(row["narrative"], row["account_id"])  # re-check at approval time
+        if issues:
+            raise HITLError("narrative no longer passes validation: " + "; ".join(issues[:3]))
+        return self.cases.approve(case_id, self.actor(user_id), note)
 
-    def analyse(self, principal: Principal, account_id: str) -> AccountAnalysis:
-        self._require(principal, "view_analysis", account_id)
-        if not self._assigned(principal, account_id):
-            raise PermissionError("not assigned to this case")
-        return self.analyzer.analyse(account_id)
+    def reject(self, user_id: str, case_id: str, note: str) -> dict[str, Any]:
+        self._require_access(user_id, case_id)
+        return self.cases.reject(case_id, self.actor(user_id), note)
 
-    def transactions(self, principal: Principal, account_id: str) -> list[dict[str, Any]]:
-        self._require(principal, "view_analysis", account_id)
-        if not self._assigned(principal, account_id):
-            raise PermissionError("not assigned to this case")
-        return self.analyzer.transactions(account_id)
+    def export(self, user_id: str, case_id: str) -> str:
+        self._require_access(user_id, case_id)
+        return self.cases.export_approved(case_id, self.actor(user_id))
 
-    # ------------------------------------------------------------ identity
+    def _require_access(self, user_id: str, case_id: str) -> dict[str, Any]:
+        row = self.cases.get(case_id)
+        if not self.can_view(user_id, row["account_id"]):
+            raise HITLError("access denied: you are not assigned to this account")
+        return row
 
-    def verify_identity(
-        self, principal: Principal, name: str, address: str, govt_id: str
-    ) -> IdentityResult:
-        """Classify name / address / government ID as FRAUD or GENUINE. Not case-specific."""
-        self._require(principal, "verify_identity")
-        return self.identity.verify(name, address, govt_id)
+    # ------------------------------------------------------------------ audit
+    def audit_ok(self) -> bool:
+        return (not self.audit_path.exists()) or verify_audit_chain(self.audit_path)
 
-    def tamper_detector(self) -> TamperDetector:
-        if self._tamper is None:
-            self._tamper = TamperDetector.load_or_train(self._tamper_path)
-        return self._tamper
-
-    def check_photo(self, principal: Principal, photo: bytes) -> PhotoResult:
-        """Quality, reuse and CNN tamper checks on a photo. Separate from the identity verdict."""
-        self._require(principal, "check_photo")
-        result = check_photo(photo, self._photo_seen)
-        verdict, prob = self.tamper_detector().predict_bytes(photo)
-        result.tamper_verdict, result.tamper_probability = verdict, prob
-        if verdict == TAMPERED:
-            result.signals.append(
-                Signal("HIGH", "PHOTO_TAMPER_CNN", f"CNN flags the photo as likely tampered (probability {prob:.0%}).")
-            )
-        return result
-
-    # ------------------------------------------------------------ SAR
-
-    def draft_sar(self, principal: Principal, account_id: str, mode: str = "llm") -> SARCase:
-        self._require(principal, "draft_sar", account_id)
-        if not self._assigned(principal, account_id):
-            raise PermissionError("not assigned to this case")
-        analysis = self.analyzer.analyse(account_id)
-        if not analysis.flagged_transaction_ids:
-            raise ValueError("no suspicious activity found for this account; nothing to report")
-        transactions = self.analyzer.transactions(account_id)
-
-        # Evidence documents belong to the case, so ReBAC lets assignees see them.
-        for doc_suffix in [t["transaction_id"] for t in transactions] + ["PROFILE"] + [
-            f"FINDING-{i}" for i in range(1, len(analysis.findings) + 1)
-        ] + [f"SCREEN-{i}" for i in range(1, len(analysis.screening) + 1)]:
-            self.relations.add(f"case:{account_id}", "parent", f"doc:{account_id}-{doc_suffix}")
-
-        user = self.users[principal.user_id]
-        draft = self.drafter.draft(user.api_key, analysis, transactions, mode=mode)
-        return self.store.save_draft(draft, analysis.risk, principal)
-
-    def list_sars(self, principal: Principal, status: str | None = None) -> list[SARCase]:
-        self._require(principal, "view_analysis")
-        return [c for c in self.store.list(status) if self._assigned(principal, c.account_id)]
-
-    def get_sar(self, principal: Principal, sar_id: str) -> SARCase:
-        case = self.store.get(sar_id)
-        self._require(principal, "view_analysis", case.account_id)
-        if not self._assigned(principal, case.account_id):
-            raise PermissionError("not assigned to this case")
-        return case
-
-    def approve_sar(self, principal: Principal, sar_id: str, comment: str) -> SARCase:
-        return self.store.approve(sar_id, principal, comment)
-
-    def reject_sar(self, principal: Principal, sar_id: str, comment: str) -> SARCase:
-        return self.store.reject(sar_id, principal, comment)
-
-    def sar_events(self, principal: Principal, sar_id: str) -> list[dict[str, Any]]:
-        self.get_sar(principal, sar_id)
-        return self.store.events(sar_id)
+    def audit_tail(self, n: int = 15) -> list[str]:
+        if not self.audit_path.exists():
+            return []
+        return self.audit_path.read_text(encoding="utf-8").splitlines()[-n:]

@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+*.duckdb
+*.db
+tests/
+docs/
+.claude/
+.mcp.json
+data/faces/real/

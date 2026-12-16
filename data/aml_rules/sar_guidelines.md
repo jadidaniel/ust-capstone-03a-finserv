@@ -1,101 +1,86 @@
 # SAR Narrative Guidelines (5Ws)
 
-Internal drafting rules for Suspicious Activity Report (SAR) narratives produced by the
-investigation assistant. These are training guidelines for a synthetic capstone dataset,
-not legal or regulatory advice. A human investigator reviews and files every SAR; the
-assistant only drafts.
+Internal drafting rules for the FinServ capstone. This is synthetic training guidance, not legal advice. Your compliance officer and the regulator's current instructions always take priority.
 
-## 1. Purpose
+A SAR narrative is a DRAFT for human review. A compliance officer decides whether to file and owns the final text.
 
-The narrative is the part of the SAR that a reader at the financial intelligence unit
-actually reads. It must let someone with no access to our systems understand **what
-happened, why it is suspicious, and where the evidence is**, in plain language.
+## 1. Core rules
+1. **Cite every fact.** Each statement about a transaction ends with its `txn_id` in square brackets, for example `[TXN-0041]` or a range `[TXN-0041 to TXN-0044]`. No `txn_id`, no claim.
+2. **Use only supplied data.** Never invent amounts, dates, locations, relationships, or motives. Put gaps under "Information gaps".
+3. **Describe behavior, not guilt.** Write "pattern consistent with structuring", not "committed fraud" or "is a money launderer".
+4. **No sensitive identifiers.** Refer to people and accounts by internal ID (`ACC-9042`, `CP-8801`). Never write SSN, Aadhaar, PAN, passport, driver's license, card numbers, or patient records. Masked placeholders such as `[REDACTED-CARD]` are fine.
+5. **No tipping off.** Never suggest telling the subject about the report or the review.
+6. **Never state that anything has been filed.**
+7. **Recompute figures.** Totals, counts, and date ranges come from the raw rows, not from earlier summaries.
 
 ## 2. Structure
 
-Write the narrative in this order:
+**Summary line:** activity type, total amount and currency, date range, number of transactions, with citations.
 
-1. **Opening summary** (2–3 sentences): the activity, the date range, the total amount, the
-   suspected typology, and why the report is being filed.
-2. **The 5Ws** (section 3), one paragraph each or one combined chronological section.
-3. **Investigation steps**: what was reviewed (transactions, KYC file, sanctions screening,
-   prior alerts) and what was found.
-4. **Conclusion**: why the activity remains suspicious after review, and any action taken
-   (account restriction, exit, continued monitoring). State facts only.
-5. **Supporting records**: transaction IDs, alert IDs, case ID. The records are kept, not
-   attached.
+**Who**
+- Subject account(s) and any counterparties, by internal ID.
+- Account type, relationship to the bank, account opening date, and expected activity, if known.
 
-## 3. The 5Ws (plus How)
+**What**
+- The behavior observed: transaction types, amounts, channels, frequency.
+- The pattern with figures, for example "four cash deposits of USD 9,800 totaling USD 39,200 [TXN-0041 to TXN-0044]".
+- Comparison to the customer's normal activity, when profile or history data exists.
 
-| Element | Answer | Examples from the synthetic dataset |
-|---|---|---|
-| **Who** | Subject(s): account ID, customer type, role (conductor, beneficiary, counterparty). Masked identifiers only. | `ACC-9042`, individual customer; counterparty `Synthetic Offshore Holdings Ltd` |
-| **What** | Instruments and transaction types, amounts, totals, and the typology | 4 cash deposits of $9,800 (total $39,200) followed by a $37,500 outbound wire |
-| **When** | Exact dates and times of each transaction and the overall date range; when the activity was detected | 2026-11-02 to 2026-11-06 |
-| **Where** | Branches, channels, jurisdictions, counterparty countries | 4 different branches; wire to jurisdiction `AE` |
-| **Why** | Why it is suspicious: the red flags and how they depart from the customer's expected profile | Each deposit sits just under the $10,000 cash reporting threshold; deposits split across branches; funds moved offshore within a day |
-| **How** | The method: sequence of movements that achieved the result | Cash placed in sub-threshold amounts, then layered through an international wire |
+**When**
+- First and last transaction, duration, and notable timing such as consecutive days or funds leaving shortly after arriving. Use ISO dates (`YYYY-MM-DD`).
 
-## 4. Writing rules
+**Where**
+- Branches, channels, cities, and countries, including any cross-border leg.
 
-1. **Facts, not conclusions about guilt.** Write "the activity is consistent with
-   structuring", never "the customer is laundering money" or "the customer committed a crime".
-2. **Be specific.** Give exact amounts, dates, counts and transaction IDs. Avoid "large",
-   "several", "frequently" without numbers.
-3. **Chronological order** for the activity description.
-4. **Explain the red flag.** For every flag, say what the expected behaviour would be and how
-   the observed activity differs.
-5. **Plain language.** Define abbreviations on first use (for example, "currency transaction
-   report (CTR)"). No internal system jargon or rule codes without explanation.
-6. **Third person, past tense.**
-7. **Only evidence that exists in the case file.** Every figure must trace to a record. If
-   something is unknown, write "not known" rather than inferring it. Do not speculate about
-   motives.
-8. **No tipping off.** The narrative and any customer contact must never reveal that a SAR
-   is being considered or filed.
-9. **Length:** as long as needed to cover the 5Ws, usually 300–800 words.
+**Why suspicious**
+- Link facts to red flags below, each with `txn_id` citations.
+- Note any innocent explanation the data supports or that could not be confirmed.
 
-## 5. Data protection rules (mandatory)
+**Information gaps and follow-up**
+- Missing data: source of funds, KYC refresh, counterparty details, customer explanation.
 
-- Use **masked identifiers only** in drafts: account IDs, case IDs, transaction IDs.
-- Never include full card numbers, government ID numbers (SSN, Aadhaar, PAN, passport or
-  driver's licence numbers), or credentials. Card numbers appear as `[REDACTED_CARD]` or
-  last-4 only where the investigator confirms it is required.
-- Drafts are generated only through `app/llm_router.py` and pass the L1–L6 guardrails; the
-  output carries the AI-generated label until a human investigator approves it.
-- Filing a SAR is a human-in-the-loop action (L4.4): the assistant never files.
+If a W has no data, write "Not available in supplied data".
 
-## 6. Common typologies and their red flags
-
-| Typology | Red flags to describe |
+## 3. Red flags to look for
+| Typology | Indicators |
 |---|---|
-| **Structuring** | Cash deposits or withdrawals just below the reporting threshold ($10,000 in the US), repeated over consecutive days |
-| **Smurfing** | Structuring spread across several branches, ATMs or people to avoid detection |
-| **Rapid movement / layering** | Funds leave the account soon after arrival, especially by international wire, with little other activity |
-| **Sanctions / PEP exposure** | Counterparty name or alias matches a sanctions or PEP list entry; state the list, entry ID and match quality |
-| **Funnel account** | Many cash deposits in different locations, followed by withdrawals or wires in one place |
-| **Unusual card activity** | Card spend inconsistent with profile, rapid high-value purchases, refunds to a different instrument |
+| Structuring / smurfing | Repeated cash deposits just under a reporting threshold (for example USD 9,800 against USD 10,000); consecutive days; several branches; funds sent out soon after |
+| Round-tripping | Money sent out and returned within days, similar amount (80% or more), no clear business purpose |
+| Sanctions / PEP exposure | Counterparty name matches or closely resembles an entry on the sanctions or PEP list |
+| Rapid movement | Large credits followed quickly by outgoing wires of nearly the same amount |
+| Profile mismatch | Activity far above the customer's usual pattern |
 
-## 7. Checklist before handing to the investigator
+A single red flag is not proof. Say what is observed and what is missing.
 
-- [ ] Opening summary states typology, date range and total
-- [ ] All 5Ws (and How) are answered
-- [ ] Every amount and date matches a transaction record
-- [ ] Red flags explained against the expected customer profile
-- [ ] No guilt language, no speculation, no tipping-off risk
-- [ ] No unmasked PII or secrets; AI-generated label present
-- [ ] Supporting transaction IDs listed
+## 4. Style
+- Third person, past tense, chronological where possible.
+- Plain language. Spell out abbreviations on first use.
+- Amounts with currency code, for example `USD 9,800.00`.
+- Target 300 to 600 words unless the form requires otherwise.
+- Label the output `DRAFT: for compliance officer review`.
 
-## 8. Example (synthetic)
+## 5. Checklist before handing over
+- [ ] Every cited `txn_id` exists in the data
+- [ ] Totals and dates recomputed from raw rows
+- [ ] No sensitive identifiers or unmasked card numbers
+- [ ] No conclusion of guilt, no tipping-off language
+- [ ] No uncited facts
+- [ ] Gaps listed, not guessed
 
-> Between 2026-11-02 and 2026-11-05, account ACC-9042 (individual customer) received four cash
-> deposits of $9,800 each, totalling $39,200, at four different branches (BR-NORTH-01,
-> BR-EAST-04, BR-WEST-02, BR-SOUTH-07). Each deposit was $200 below the $10,000 currency
-> transaction report (CTR) threshold. On 2026-11-06 the account sent a $37,500 international
-> wire to Synthetic Offshore Holdings Ltd (jurisdiction AE), which matches entry SYN-SAN-002 on
-> the institution's screening list. Over the previous two weeks the account showed only salary
-> credits and routine card and bill payments, with no cash deposits. The pattern of
-> sub-threshold cash deposits across multiple branches, followed by an offshore wire of most of
-> the funds within one day, is consistent with structuring and layering. Supporting records:
-> the four CASH_DEPOSIT transactions and the WIRE_OUT transaction for ACC-9042 in
-> `data/aml_transactions.csv`.
+## 6. Worked example (synthetic)
+
+> **DRAFT: for compliance officer review**
+>
+> **Summary:** Between 2026-03-02 and 2026-03-06, account ACC-9042 received four cash deposits of USD 9,800.00 each, totaling USD 39,200.00, followed by an outgoing wire of USD 38,500.00 [TXN-0041 to TXN-0045].
+>
+> **Who:** Account holder ACC-9042; wire recipient CP-8801 [TXN-0045].
+>
+> **What:** Four cash deposits, each below the USD 10,000 reporting threshold, were made on consecutive days [TXN-0041, TXN-0042, TXN-0043, TXN-0044]. One wire for USD 38,500.00 left the account the next day [TXN-0045].
+>
+> **When:** 2026-03-02 to 2026-03-06.
+>
+> **Where:** Branches BR-11, BR-12 and BR-13 [TXN-0041 to TXN-0044].
+>
+> **Why suspicious:** The pattern is consistent with structuring: repeated just-under-threshold cash deposits across several branches, with most funds sent out within a day of the last deposit. Other activity on the account is small retail spending [TXN-0046, TXN-0047, TXN-0049, TXN-0050].
+>
+> **Information gaps:** Source of the cash, purpose of the wire, and the customer's expected activity are not in the supplied data.
